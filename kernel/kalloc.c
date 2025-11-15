@@ -9,6 +9,12 @@
 #include "riscv.h"
 #include "defs.h"
 
+#define SUPERPAGE_SIZE (2*1024*1024) // 2 MB
+#define NSUPER 8  // number of 2MB superpages you want to reserve
+static char* superpages[NSUPER];   // array of pointers to 2MB chunks
+static int nsuper = 0;             // number of free superpages
+
+
 void freerange(void *pa_start, void *pa_end);
 
 extern char end[]; // first address after kernel.
@@ -79,4 +85,36 @@ kalloc(void)
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
+}
+
+
+int superpages_used[8]; // 0 = free, 1 = used
+
+void
+superinit(void) {
+  for(int i = 0; i < 8; i++){
+    superpages[i] = kalloc(); // allocate 2MB each; may need contiguous memory
+    if(superpages[i] == 0)
+      panic("superinit: out of memory");
+    superpages_used[i] = 0;
+  }
+}
+
+char* superalloc(void) {
+    if(nsuper <= 0)
+        return 0;    // returning NULL if none
+    nsuper--;
+    return superpages[nsuper];
+}
+
+
+void
+superfree(char *pa){
+  for(int i = 0; i < 8; i++){
+    if(superpages[i] == pa){
+      superpages_used[i] = 0;
+      return;
+    }
+  }
+  panic("superfree: invalid address");
 }

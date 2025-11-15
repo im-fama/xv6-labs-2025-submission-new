@@ -7,6 +7,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "fs.h"
+#include "kalloc.h"    // make sure kalloc.h has the prototypes
+
+#define SUPERPAGE_SIZE (2*1024*1024) // 2 MB
 
 /*
  * the kernel's page table.
@@ -143,11 +146,43 @@ walkaddr(pagetable_t pagetable, uint64 va)
 
 #if defined(LAB_PGTBL) || defined(SOL_MMAP) || defined(SOL_COW)
 void
-vmprint(pagetable_t pagetable) {
-  // your code here
+vmprintwalk(pagetable_t pagetable, int level, uint64 va_base)
+{
+  // there are 2^9 = 512 PTEs in a page table.
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+    
+    // Only print valid PTEs
+    if(pte & PTE_V){
+      // Calculate the virtual address for this PTE
+      // Each level contributes 9 bits to the VA
+      uint64 va = va_base | ((uint64)i << (12 + 9 * (2 - level)));
+     // Print indentation based on level (0, 1, or 2)
+      for(int j = 0; j <= level; j++){
+        printf(" ..");
+      }
+      
+      // Print VA, PTE, and physical address using %p with casting
+      uint64 pa = PTE2PA(pte);
+      printf("%p: pte %p pa %p\n", (void *)va, (void *)pte, (void *)pa);
+      
+      // If this PTE points to another page table (not a leaf), recurse
+      if((pte & (PTE_R|PTE_W|PTE_X)) == 0){
+        // This is a pointer to a lower-level page table
+        uint64 child = PTE2PA(pte);
+        vmprintwalk((pagetable_t)child, level + 1, va);
+      }
+    }
+  }
+}
+
+void
+vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  vmprintwalk(pagetable, 0, 0);
 }
 #endif
-
 
 
 // add a mapping to the kernel page table.
@@ -230,10 +265,15 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     sz = PGSIZE;
     if(PTE_FLAGS(*pte) == PTE_V)
       panic("uvmunmap: not a leaf");
-    if(do_free){
-      uint64 pa = PTE2PA(*pte);
-      kfree((void*)pa);
+  //updated
+  if(do_free){
+    if(a % SUPERPAGE_SIZE == 0 && (*pte & PTE_R) && !(*pte & (PTE_W|PTE_X))) {
+        superfree((char*)PTE2PA(*pte)); // free superpage
+    } else {
+        kfree((void*)PTE2PA(*pte)); // normal 4KB
     }
+  }
+
     *pte = 0;
   }
 }
@@ -241,35 +281,42 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
 
 // Allocate PTEs and physical memory to grow process from oldsz to
 // newsz, which need not be page aligned.  Returns new size or 0 on error.
-uint64
-uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
+uint64 uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
 {
-  char *mem;
-  uint64 a;
-  int sz;
+    char *mem;
+    uint64 a;
+    int sz;
 
-  if(newsz < oldsz)
-    return oldsz;
+    if(newsz < oldsz)
+        return oldsz;
 
-  oldsz = PGROUNDUP(oldsz);
-  for(a = oldsz; a < newsz; a += sz){
-    sz = PGSIZE;
-    mem = kalloc();
-    if(mem == 0){
-      uvmdealloc(pagetable, a, oldsz);
-      return 0;
+    oldsz = PGROUNDUP(oldsz);
+    for(a = oldsz; a < newsz; a += sz){
+        sz = PGSIZE;
+        if(a % SUPERPAGE_SIZE == 0 && newsz - a >= SUPERPAGE_SIZE){
+            mem = superalloc();
+            sz = SUPERPAGE_SIZE;
+        } else {
+            mem = kalloc();
+        }
+        if(mem == 0){
+            uvmdealloc(pagetable, a, oldsz);
+            return 0;
+        }
+        memset(mem, 0, sz);
+        if(mappages(pagetable, a, sz, (uint64)mem, PTE_R|PTE_U|xperm) != 0){
+            if(sz == SUPERPAGE_SIZE)
+                superfree(mem);
+            else
+                kfree(mem);
+            uvmdealloc(pagetable, a, oldsz);
+            return 0;
+        }
     }
-#ifndef LAB_SYSCALL
-    memset(mem, 0, sz);
- #endif
-    if(mappages(pagetable, a, sz, (uint64)mem, PTE_R|PTE_U|xperm) != 0){
-      kfree(mem);
-      uvmdealloc(pagetable, a, oldsz);
-      return 0;
-    }
-  }
-  return newsz;
+
+    return newsz;
 }
+
 
 // Deallocate user pages to bring the process size from oldsz to
 // newsz.  oldsz and newsz need not be page-aligned, nor does newsz
@@ -335,23 +382,33 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   char *mem;
   int szinc = PGSIZE;
 
+//updated
   for(i = 0; i < sz; i += szinc){
     if((pte = walk(old, i, 0)) == 0)
-      continue;
-    if((*pte & PTE_V) == 0) {
-      continue;
-    }
-    szinc = PGSIZE;
+        continue;
+    if((*pte & PTE_V) == 0)
+        continue;
+
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
+
+    // Check if this is a superpage
+    if((i % SUPERPAGE_SIZE == 0) && (flags & PTE_R) && !(flags & (PTE_W|PTE_X))){
+        szinc = SUPERPAGE_SIZE;
+        if(mappages(new, i, SUPERPAGE_SIZE, pa, flags) != 0)
+            goto err;
+    } else {
+        szinc = PGSIZE;
+        if((mem = kalloc()) == 0)
+            goto err;
+        memmove(mem, (char*)pa, PGSIZE);
+        if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
+            kfree(mem);
+            goto err;
+        }
     }
-  }
+}
+
   return 0;
 
  err:

@@ -3,6 +3,7 @@
 #include "memlayout.h"
 #include "riscv.h"
 #include "defs.h"
+#include "kalloc.h"   // so superinit() is declared
 
 volatile static int started = 0;
 
@@ -17,6 +18,7 @@ main()
     printf("xv6 kernel is booting\n");
     printf("\n");
     kinit();         // physical page allocator
+    superinit();
     kvminit();       // create kernel page table
     kvminithart();   // turn on paging
     procinit();      // process table

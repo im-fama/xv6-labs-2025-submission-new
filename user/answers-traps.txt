@@ -1,0 +1,24 @@
+ANSWERS-TRAPS-Q1
+
+1: registers a0-a7 contains arguments to functions
+   13 is stored in register a2
+
+2: check for jal ra, f or jal ra, g
+   if they are missing then the compiler inlined them
+
+3: at address 0x610
+
+4: register ra has the value 0x34 after the jal to printf
+   it contains the address of the instruction after the call
+
+5: output = He110 World
+   value for i for big-endian = 0x726c6400
+   no need to change 57616
+
+6: y=<garbage>
+   there are 2 format specifiers but one argument
+   the first %d uses the argument given:3
+   the second one looks for another int argument in the next
+   register (a2) but its undeifned
+
+
