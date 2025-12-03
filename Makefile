@@ -195,8 +195,8 @@ UPROGS=\
 	$U/_logstress\
 	$U/_forphan\
 	$U/_dorphan\
-
-
+	$U/_proctest\
+	$U/_mlfqtest\
 
 
 ifeq ($(LAB),syscall)

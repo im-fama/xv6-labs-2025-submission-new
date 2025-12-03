@@ -81,6 +81,15 @@ struct trapframe {
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
+struct procinfo {
+  int pid;
+  int queue_level;              //4 levels
+  int ticks_used;
+  int quantum;
+  char name[16];
+  enum procstate state;
+};
+
 // Per-process state
 struct proc {
   struct spinlock lock;
@@ -92,8 +101,12 @@ struct proc {
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
 
-  // wait_lock must be held when using this:
-  struct proc *parent;         // Parent process
+// MLFQ Scheduler
+  int queue_level; //4
+  int ticks_used;
+  struct proc *next_proc; //pointer towards next process
+  int quantum;
+  struct proc *parent;
 
   // these are private to the process, so p->lock need not be held.
   uint64 kstack;               // Virtual address of kernel stack

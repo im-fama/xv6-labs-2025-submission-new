@@ -13,6 +13,16 @@
 #define MAXOPBLOCKS  10  // max # of blocks any FS op writes
 #define LOGBLOCKS    (MAXOPBLOCKS*3)  // max data blocks in on-disk log
 #define NBUF         (MAXOPBLOCKS*3)  // size of disk block cache
+
+// MLFQ stuff
+#define MLFQ_LEVELS  4        //priority levels
+#define L0     4        //level 0 ticks
+#define L1     8        //level 1 ticks
+#define L2     16       //level 2 ticks
+#define L3     32       //level 3 ticks
+#define BOOST_INTERVAL  200   //ticks for boost
+
+
 #ifdef LAB_FS
 #define FSSIZE       200000  // size of file system in blocks
 #else
